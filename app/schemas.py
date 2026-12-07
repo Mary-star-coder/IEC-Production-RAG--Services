@@ -1,5 +1,6 @@
 
 from uuid import UUID
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -95,6 +96,14 @@ class AnswerEvaluation(BaseModel):
     evaluation_type: str
 
 
+class WebSource(BaseModel):
+    """A public web source returned by the web-search integration."""
+
+    title: str
+    url: str
+    snippet: str
+
+
 # ---------------------------------------------------------
 # QUESTION RESPONSE SCHEMA
 # ---------------------------------------------------------
@@ -108,6 +117,12 @@ class QuestionResponse(BaseModel):
     retrieved_count: int = Field(ge=0)
     abstained: bool
     answer_evaluation: AnswerEvaluation
+    answer_source: Literal["documents", "web", "none"] = "documents"
+    web_sources: list[WebSource] = Field(default_factory=list)
+    web_search_performed: bool = False
+    agent_latency_ms: float = Field(default=0.0, ge=0.0)
+    web_search_latency_ms: float = Field(default=0.0, ge=0.0)
+    cache_hit: bool = False
 
 
 # ---------------------------------------------------------

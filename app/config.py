@@ -77,6 +77,7 @@ GEMINI_EMBEDDING_MODEL = os.getenv(
     "GEMINI_EMBEDDING_MODEL",
     "",
 ).strip() or "gemini-embedding-001"
+TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
 
 
 def _positive_int_setting(name: str, default: int) -> int:
@@ -172,6 +173,7 @@ if ENVIRONMENT == "production":
         name
         for name, value in (
             ("GEMINI_API_KEY", GEMINI_API_KEY),
+            ("TAVILY_API_KEY", TAVILY_API_KEY),
             ("QDRANT_URL", QDRANT_URL),
             ("QDRANT_API_KEY", QDRANT_API_KEY),
             ("SUPABASE_URL", SUPABASE_URL),

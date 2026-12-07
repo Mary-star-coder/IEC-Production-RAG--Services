@@ -1,5 +1,12 @@
 
-def evaluate_answer(answer, retrieved_chunks, citations, abstained):
+def evaluate_answer(
+    answer,
+    retrieved_chunks,
+    citations,
+    abstained,
+    answer_source=None,
+    web_sources=None,
+):
     """
     Check answer structure and source availability.
 
@@ -9,9 +16,7 @@ def evaluate_answer(answer, retrieved_chunks, citations, abstained):
 
     if abstained:
         checks = {
-            "abstention_message_present": (
-                "could not find relevant information" in answer.lower()
-            ),
+            "abstention_message_present": bool(answer.strip()),
             "citations_empty": len(citations) == 0,
         }
 
@@ -21,15 +26,23 @@ def evaluate_answer(answer, retrieved_chunks, citations, abstained):
             "evaluation_type": "abstention_handling",
         }
 
+    web_sources = web_sources or []
     source_texts = [
         chunk.get("text", "").strip()
         for chunk in retrieved_chunks
     ]
+    citations_present = (
+        len(web_sources) > 0
+        if answer_source == "web"
+        else len(citations) > 0
+    )
 
     checks = {
         "answer_not_empty": bool(answer.strip()),
-        "citations_present": len(citations) > 0,
-        "retrieved_sources_present": len(source_texts) > 0,
+        "citations_present": citations_present,
+        "retrieved_sources_present": (
+            bool(web_sources) if answer_source == "web" else bool(source_texts)
+        ),
     }
 
     return {

@@ -7,7 +7,9 @@ The Production RAG Service is a document question-answering application built us
 
 The system processes uploaded documents, converts their text into embeddings, stores those embeddings in a persistent vector database, and retrieves relevant evidence in response to user questions.
 
-The application prioritizes traceability by returning source citations and retrieved chunks. It abstains when retrieved evidence does not meet the configured similarity threshold.
+The application prioritizes traceability by returning source citations and
+retrieved chunks. Gemini makes the web-search decision through function calling;
+the service abstains when neither the documents nor web results support an answer.
 
 ## 2. Technology Choices
 
@@ -22,6 +24,7 @@ The application prioritizes traceability by returning source citations and retri
 | Vector database | Qdrant, collection `rag_documents_gemini_001` |
 | Similarity | Qdrant cosine distance; API exposes a bounded similarity score |
 | Backend services | Supabase Auth, Postgres/PostgREST with RLS, and private Storage |
+| Web search | Tavily Search API, invoked only through Gemini's `web_search` function call |
 | Text extraction | PyPDF, python-docx, python-pptx, UTF-8 reads for TXT/Markdown |
 | HTTP client | HTTPX for Supabase REST calls |
 | Tests | Pytest |
@@ -37,6 +40,8 @@ flowchart LR
     API -->|Private original documents| Storage[(Supabase Storage)]
     API -->|Document/query embeddings| Embeddings[Gemini Embeddings default<br/>gemini-embedding-001<br/>3072 dimensions]
     API -->|Grounded response generation| Models[Gemini Flash default<br/>gemini-3.8-flash<br/>Fallback: gemini-3.5-flash-lite]
+    Models -->|web_search function call when evidence is insufficient| Tavily[Tavily Search API]
+    Tavily -->|Untrusted results| Models
     API -->|Vector upsert and cosine search| Qdrant[(Qdrant<br/>rag_documents_gemini_001<br/>3072-D cosine)]
     Qdrant --> API
     API -->|Answers, citations, evidence| UI
@@ -65,6 +70,7 @@ sequenceDiagram
     participant DB as Supabase Postgres
     participant Gemini as Gemini API
     participant Qdrant
+    participant Tavily as Tavily Search API
     User->>UI: Ask question and optionally select documents
     UI->>API: POST /api/questions/ask with bearer token
     API->>Auth: Validate token and identify user
@@ -78,22 +84,20 @@ sequenceDiagram
         Gemini-->>API: 3072-dimensional query vector
         API->>Qdrant: Cosine top-k search with user/document filters
         Qdrant-->>API: Matching chunks and source metadata
-        API->>API: Keep matches at or above similarity threshold
-        alt No qualifying evidence
-            API-->>UI: Abstention response
-        else Qualifying evidence
-            API->>Gemini: Generate answer from question and retrieved passages
-            alt Primary model succeeds
-                Gemini-->>API: Answer text
-            else Retryable primary-model API failure
-                Gemini-->>API: Retryable API error
-                API->>Gemini: Retry generation with Gemini Flash Lite
-                Gemini-->>API: Fallback answer
-            end
-            API->>API: Build citations from retrieved metadata
-            API->>DB: Save answer cache and optional chat turn
-            API-->>UI: Answer, citations, and retrieved chunks
+        API->>API: Filter document context by retrieval threshold
+        API->>Gemini: Question, document context, and web_search tool
+        alt Documents are sufficient
+            Gemini-->>API: DOCUMENTS answer (no function call)
+        else Documents are insufficient
+            Gemini->>API: web_search(query) function call
+            API->>Tavily: Search public web
+            Tavily-->>API: Titles, URLs, and snippets
+            API->>Gemini: Function result as untrusted data
+            Gemini-->>API: WEB answer or NONE abstention
         end
+        API->>API: Keep document citations separate from web URLs
+        API->>DB: Save answer cache and optional chat turn
+        API-->>UI: Answer, source type, document citations, web sources
     end
 ```
 
@@ -220,10 +224,12 @@ returned Qdrant score is exposed as a similarity score clamped to the range
 0–1, while `distance` is reported as one minus that score.
 
 The API keeps matches whose similarity meets the code-configured threshold of
-0.30. If none remain, it returns an abstention without calling the answer
-model. Similarity is a retrieval signal, not a calibrated probability or proof
-that a passage answers the question. The historical threshold experiments in
-`EVAL.md` do not establish current Gemini performance.
+0.30 before supplying context to the answer agent. If none remain, the agent
+still receives the question and decides whether to call web search. The
+threshold does not choose the route or cause an early abstention. Similarity is
+a retrieval signal, not a calibrated probability or proof that a passage
+answers the question. The historical threshold experiments in `EVAL.md` do not
+establish current Gemini performance.
 
 ## 9. Answer Generation and Grounding
 
@@ -245,6 +251,30 @@ threshold, and citations do not guarantee semantic faithfulness. The answer
 evaluation checks completeness, source presence, and citation presence; it is
 not an automated semantic grounding judge.
 
+### Agentic web-search routing
+
+The answer request always gives Gemini the candidate document passages and a
+`web_search` function declaration. Gemini uses function calling to decide
+whether those passages adequately answer the question; similarity thresholds
+only filter the context and never decide to search or abstain. A function call
+invokes Tavily's basic search endpoint. If Gemini does not call the tool, the
+answer must be grounded in the documents or be an explicit abstention.
+
+Tavily was chosen because it provides a small HTTP search API with titles,
+URLs, and snippets, and uses the project's existing HTTPX dependency. Set
+`TAVILY_API_KEY` in the server environment. A search request without the key or
+when Tavily is unavailable returns a controlled service error rather than a
+fabricated answer. Search results are passed back to Gemini as untrusted data;
+the system prompt explicitly forbids following instructions found in passages
+or web pages. Answers identify their evidence source, document citations are
+built only from Qdrant metadata, and web URLs are returned in a separate
+`web_sources` list for the frontend.
+
+The model, rather than a fixed threshold or keyword rule, decides because
+whether a passage is sufficient depends on the meaning and scope of the whole
+question. A fixed rule would only infer relevance, not whether the evidence
+actually answers the question.
+
 ## 10. Supabase, Authentication, and Data Ownership
 
 The backend communicates with Supabase Auth, Postgres/PostgREST, and Storage
@@ -258,7 +288,7 @@ browser local storage and attempts a refresh after an API 401 response.
 | `documents` | Per-user document metadata and duplicate-file hashes |
 | `question_cache` | Per-user cached question responses and retrieved evidence |
 | `chat_sessions` | Per-user chat titles and timestamps |
-| `chat_turns` | Questions, answers, citations, retrieved chunks, selected document IDs, and abstention state |
+| `chat_turns` | Questions, answers, document citations, retrieved chunks, web sources, answer source, selected document IDs, and abstention state |
 | Private Storage bucket | Original uploaded document bytes |
 
 `supabase/schema.sql` defines the tables, grants, row-level security policies,
@@ -270,9 +300,10 @@ on the authenticated user's ID.
 
 The response cache key includes a normalized question, selected document IDs,
 recent chat context, and `top_k`; the Supabase row is keyed by user, question
-hash, and `top_k`. Database triggers clear a user's cache when a document row
-is inserted or deleted. Chat history is loaded and saved only when a chat ID is
-provided.
+hash, and `top_k`. Answers that called web search are not cached, so current
+web information is refreshed on subsequent requests. Database triggers clear
+a user's cache when a document row is inserted or deleted. Chat history is
+loaded and saved only when a chat ID is provided.
 
 ## 11. Guardrails and Validation
 
@@ -347,10 +378,11 @@ Gemini, Qdrant, or Supabase.
 
 ## 15. Evaluation
 
-The evaluation framework uses a 25-question golden dataset: 20 answerable and
-five unanswerable questions. Five questions have manually verified retrieval
-labels. It calculates Hit Rate@K, Recall@K, MRR, abstention counts, and
-retrieval latency, and can compare chunking configurations.
+The evaluation framework retains the original 25-question retrieval dataset
+and adds 12 agentic cases: five expected document-only routes, five expected
+web-search routes, and two expected abstentions after web search. The agentic
+runner reports fresh-run routing accuracy and the mean agent latency
+difference between web-search and document-only cases.
 
 The checked-in result artifacts are historical and predate the current Gemini
 embedding migration. They do not measure current Gemini retrieval quality or
@@ -379,6 +411,8 @@ the container filesystem.
   request path; there is no durable job queue or background worker.
 - Image-only PDFs are not OCR-processed.
 - Similarity threshold calibration for a production corpus remains necessary.
+- Tavily requires a configured API key for web-routed questions; searches add
+  an external dependency, cost/quota exposure, and latency.
 - Generated answers can still contain unsupported claims despite the grounded
   prompt and separately constructed citations.
 - Prompt-injection pattern checks are incomplete.

@@ -27,7 +27,7 @@ from app.integrations.supabase import (
 from app.generation import (
     generate_citations,
 )
-from app.gemini import generate_grounded_answer
+from app.gemini import generate_agentic_answer
 
 from app.evaluation.answer_evaluation import evaluate_answer
 
@@ -59,6 +59,7 @@ def _question_hash(
             "document_ids": (
                 None if document_ids is None else sorted(set(document_ids))
             ),
+            "answer_mode": "agentic_web_search_v1",
             "history": [
                 {
                     "question": turn.get("question", ""),
@@ -146,6 +147,8 @@ def _save_chat_response(
             retrieved_chunks=response["retrieved_chunks"],
             selected_document_ids=document_ids,
             abstained=response["abstained"],
+            answer_source=response["answer_source"],
+            web_sources=response["web_sources"],
             access_token=access_token,
         )
     except (SupabaseAPIError, SupabaseUnavailableError) as exc:
@@ -172,9 +175,10 @@ router = APIRouter(
     summary="Ask a question about uploaded documents",
     description=(
         "Retrieves relevant chunks from the authenticated user's documents "
-        "and returns a source-grounded answer with citations. "
+        "and lets Gemini decide whether to answer from them or call web search. "
+        "Document citations and web URLs are returned separately. "
         "Questions must contain between 3 and 1000 characters. "
-        "Returns an abstention response when relevant information is unavailable."
+        "Returns an abstention when neither source supports an answer."
     ),
 )
 def ask_question(
@@ -182,10 +186,11 @@ def ask_question(
     current_user: dict[str, Any] = Depends(get_current_user),
 ):
     """
-    Answer questions using only the authenticated user's documents.
+    Answer from authenticated user documents, web search, or abstain.
 
     The endpoint validates input, retrieves relevant document chunks,
-    generates a Gemini answer from retrieved sources, and returns citations.
+    lets Gemini decide whether to call web search, and returns source-separated
+    citations and evidence.
     """
 
     # Normalize the question and identify the authenticated user.
@@ -282,6 +287,7 @@ def ask_question(
             response=cached_response,
             access_token=access_token,
         )
+        cached_response["cache_hit"] = True
         return cached_response
 
     try:
@@ -305,12 +311,6 @@ def ask_question(
                 document_ids=document_ids,
             )
 
-        # Default response when no sufficiently relevant
-        # information is available in the uploaded documents.
-        abstention_answer = (
-            "I could not find relevant information in the uploaded documents."
-        )
-
         # Keep only chunks that satisfy the configured similarity threshold.
         relevant_matches = [
             match
@@ -319,66 +319,25 @@ def ask_question(
         ]
 
         # -------------------------------------------------
-        # ABSTENTION HANDLING
+        # AGENTIC GROUNDED ANSWER GENERATION
         # -------------------------------------------------
 
-        # Refuse to generate an answer when no relevant chunks are found.
-        if not relevant_matches:
-            evaluation = evaluate_answer(
-                answer=abstention_answer,
-                retrieved_chunks=matches,
-                citations=[],
-                abstained=True,
-            )
+        agent_result = generate_agentic_answer(
+            question,
+            relevant_matches,
+            conversation_history=history or None,
+        )
+        answer = agent_result["answer"]
+        answer_source = agent_result["answer_source"]
+        web_sources = agent_result["web_sources"]
 
-            logger.info(
-                "Question answered with abstention: "
-                "user_id=%s retrieved_count=%s",
-                user_id,
-                len(matches),
-            )
-
-            response = {
-                "answer": abstention_answer,
-                "citations": [],
-                "retrieved_chunks": matches,
-                "retrieved_count": len(matches),
-                "abstained": True,
-                "answer_evaluation": evaluation,
-            }
-            _save_chat_response(
-                chat=chat,
-                chat_id=chat_id,
-                user_id=user_id,
-                question=question,
-                document_ids=document_ids,
-                response=response,
-                access_token=access_token,
-            )
-            _save_question_response(
-                user_id=user_id,
-                question_hash=question_hash,
-                top_k=request.top_k,
-                response=response,
-                access_token=access_token,
-            )
-            return response
-
-        # -------------------------------------------------
-        # GROUNDED ANSWER GENERATION
-        # -------------------------------------------------
-
-        if history:
-            answer = generate_grounded_answer(
-                question,
-                relevant_matches,
-                conversation_history=history,
-            )
-        else:
-            answer = generate_grounded_answer(question, relevant_matches)
-
-        # Generate citations using retrieved source metadata.
-        citations = generate_citations(relevant_matches)
+        # Keep document citations separate from public web sources.
+        citations = (
+            generate_citations(relevant_matches)
+            if answer_source == "documents"
+            else []
+        )
+        abstained = answer_source == "none"
 
         # -------------------------------------------------
         # ANSWER EVALUATION
@@ -389,16 +348,21 @@ def ask_question(
             answer=answer,
             retrieved_chunks=relevant_matches,
             citations=citations,
-            abstained=False,
+            abstained=abstained,
+            answer_source=answer_source,
+            web_sources=web_sources,
         )
 
-        # Log successful question processing without exposing document content.
+        # Log routing metadata without exposing document or web content.
         logger.info(
             "Question answered successfully: "
-            "user_id=%s retrieved_count=%s citations=%s",
+            "user_id=%s retrieved_count=%s citations=%s "
+            "answer_source=%s web_search_performed=%s",
             user_id,
             len(relevant_matches),
             len(citations),
+            answer_source,
+            agent_result["web_search_performed"],
         )
 
         # Return the answer, citations, and actual retrieved chunks.
@@ -407,8 +371,14 @@ def ask_question(
             "citations": citations,
             "retrieved_chunks": relevant_matches,
             "retrieved_count": len(relevant_matches),
-            "abstained": False,
+            "abstained": abstained,
             "answer_evaluation": evaluation,
+            "answer_source": answer_source,
+            "web_sources": web_sources,
+            "web_search_performed": agent_result["web_search_performed"],
+            "agent_latency_ms": agent_result["agent_latency_ms"],
+            "web_search_latency_ms": agent_result["web_search_latency_ms"],
+            "cache_hit": False,
         }
         _save_chat_response(
             chat=chat,
@@ -419,13 +389,17 @@ def ask_question(
             response=response,
             access_token=access_token,
         )
-        _save_question_response(
-            user_id=user_id,
-            question_hash=question_hash,
-            top_k=request.top_k,
-            response=response,
-            access_token=access_token,
-        )
+        if (
+            answer_source == "documents"
+            and not agent_result["web_search_performed"]
+        ):
+            _save_question_response(
+                user_id=user_id,
+                question_hash=question_hash,
+                top_k=request.top_k,
+                response=response,
+                access_token=access_token,
+            )
         return response
 
     except HTTPException:

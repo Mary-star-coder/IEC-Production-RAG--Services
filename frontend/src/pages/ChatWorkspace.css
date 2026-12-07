@@ -736,6 +736,27 @@
   text-underline-offset: 2px;
 }
 
+.rag-answer-source {
+  display: inline-flex;
+  margin-top: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: #526457;
+  background: #edf4ef;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.rag-answer-source-web {
+  color: #315d78;
+  background: #edf5fa;
+}
+
+.rag-answer-source-none {
+  color: #7d6848;
+  background: #f7f2e8;
+}
+
 .rag-turn-error p {
   margin: 1px 0 12px;
   color: #a13e3e;
@@ -746,7 +767,8 @@
 }
 
 .rag-citations,
-.rag-evidence {
+.rag-evidence,
+.rag-web-sources {
   margin-top: 10px;
   border: 1px solid #e8e9eb;
   border-radius: 10px;
@@ -754,7 +776,8 @@
 }
 
 .rag-citations summary,
-.rag-evidence summary {
+.rag-evidence summary,
+.rag-web-sources summary {
   padding: 10px 12px;
   color: #4e5056;
   cursor: pointer;
@@ -763,7 +786,8 @@
 }
 
 .rag-citation-list,
-.rag-evidence-list {
+.rag-evidence-list,
+.rag-web-source-list {
   display: grid;
   gap: 1px;
   padding: 0 11px 9px;
@@ -814,6 +838,44 @@
   color: #55575d;
   font-size: 11px;
   line-height: 1.6;
+}
+
+.rag-web-source {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 2px;
+  border-top: 1px solid #f0f0f1;
+}
+
+.rag-web-source > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: #557f96;
+}
+
+.rag-web-source > div {
+  min-width: 0;
+}
+
+.rag-web-source a {
+  color: #315d78;
+  font-size: 11px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.rag-web-source p {
+  margin: 4px 0;
+  color: #55575d;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.rag-web-source small {
+  color: #898b91;
+  font-size: 9px;
+  overflow-wrap: anywhere;
 }
 
 .rag-abstained {

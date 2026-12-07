@@ -44,9 +44,10 @@ def test_question_too_long():
 
 
 def test_irrelevant_question_abstains(monkeypatch):
-    """Verify that the API abstains when retrieved content is irrelevant."""
+    """Verify weak retrieval reaches the LLM agent instead of short-circuiting."""
     from app.api import questions
 
+    captured = {}
     # Mock the retrieval function to return a chunk with low similarity.
     # This makes the test independent of the actual vector database.
     monkeypatch.setattr(
@@ -65,6 +66,18 @@ def test_irrelevant_question_abstains(monkeypatch):
             }
         ]
     )
+    def agent(question, chunks, **kwargs):
+        captured["chunks"] = chunks
+        return {
+            "answer": "I could not find enough information.",
+            "answer_source": "none",
+            "web_sources": [],
+            "web_search_performed": True,
+            "agent_latency_ms": 10.0,
+            "web_search_latency_ms": 2.0,
+        }
+
+    monkeypatch.setattr(questions, "generate_agentic_answer", agent)
     response = client.post(
         "/api/questions/ask",
         json={"question": "Tell me about an unrelated topic"}
@@ -74,6 +87,8 @@ def test_irrelevant_question_abstains(monkeypatch):
     assert response.status_code == 200
     assert response.json()["abstained"] is True
     assert response.json()["citations"] == []
+    assert captured["chunks"] == []
+    assert response.json()["web_search_performed"] is True
 
 
 def test_answer_uses_retrieved_source(monkeypatch):
@@ -109,8 +124,15 @@ def test_answer_uses_retrieved_source(monkeypatch):
     )
     monkeypatch.setattr(
         questions,
-        "generate_grounded_answer",
-        lambda question, chunks: source_text,
+        "generate_agentic_answer",
+        lambda question, chunks, **kwargs: {
+            "answer": source_text,
+            "answer_source": "documents",
+            "web_sources": [],
+            "web_search_performed": False,
+            "agent_latency_ms": 10.0,
+            "web_search_latency_ms": 0.0,
+        },
     )
 
     response = client.post(
@@ -128,6 +150,50 @@ def test_answer_uses_retrieved_source(monkeypatch):
     assert len(saved) == 1
     assert saved[0][0] == "1"
     assert saved[0][2] == 5
+
+
+def test_web_answer_keeps_web_sources_separate_from_document_citations(monkeypatch):
+    from app.api import questions
+
+    web_source = {
+        "title": "Official Python downloads",
+        "url": "https://www.python.org/downloads/",
+        "snippet": "Current Python releases and downloads.",
+    }
+    cached = []
+    monkeypatch.setattr(questions, "get_cached_answer", lambda *args: None)
+    monkeypatch.setattr(
+        questions,
+        "save_cached_answer",
+        lambda *args: cached.append(args),
+    )
+    monkeypatch.setattr(questions, "search_chunks", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        questions,
+        "generate_agentic_answer",
+        lambda *args, **kwargs: {
+            "answer": "The latest version is listed on the Python site [Web 1].",
+            "answer_source": "web",
+            "web_sources": [web_source],
+            "web_search_performed": True,
+            "agent_latency_ms": 120.0,
+            "web_search_latency_ms": 40.0,
+        },
+    )
+
+    response = client.post(
+        "/api/questions/ask",
+        json={"question": "What is the latest Python version?"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["answer_source"] == "web"
+    assert data["citations"] == []
+    assert data["web_sources"] == [web_source]
+    assert data["web_search_performed"] is True
+    assert data["abstained"] is False
+    assert cached == []
 
 
 def test_question_cache_hit_skips_retrieval(monkeypatch):
@@ -186,10 +252,10 @@ def test_gemini_failure_returns_service_unavailable(monkeypatch):
         ],
     )
 
-    def fail_generation(question, chunks):
+    def fail_generation(question, chunks, **kwargs):
         raise ServiceUnavailableError("Gemini is unavailable.")
 
-    monkeypatch.setattr(questions, "generate_grounded_answer", fail_generation)
+    monkeypatch.setattr(questions, "generate_agentic_answer", fail_generation)
 
     response = client.post(
         "/api/questions/ask",
@@ -237,6 +303,18 @@ def test_no_results_abstains(monkeypatch):
         "search_chunks",
         lambda query, top_k=5, user_id=None: []
     )
+    monkeypatch.setattr(
+        questions,
+        "generate_agentic_answer",
+        lambda *args, **kwargs: {
+            "answer": "I could not find enough information.",
+            "answer_source": "none",
+            "web_sources": [],
+            "web_search_performed": True,
+            "agent_latency_ms": 10.0,
+            "web_search_latency_ms": 2.0,
+        },
+    )
 
     response = client.post(
         "/api/questions/ask",
@@ -256,6 +334,18 @@ def test_selected_documents_are_forwarded_to_retrieval(monkeypatch):
     captured = {}
     monkeypatch.setattr(questions, "get_cached_answer", lambda *args: None)
     monkeypatch.setattr(questions, "save_cached_answer", lambda *args: None)
+    monkeypatch.setattr(
+        questions,
+        "generate_agentic_answer",
+        lambda *args, **kwargs: {
+            "answer": "I could not find enough information.",
+            "answer_source": "none",
+            "web_sources": [],
+            "web_search_performed": False,
+            "agent_latency_ms": 10.0,
+            "web_search_latency_ms": 0.0,
+        },
+    )
 
     def search(query, *, top_k, user_id, document_ids):
         captured.update(
@@ -317,12 +407,22 @@ def test_chat_question_saves_turn_and_uses_conversation_context(monkeypatch):
             "similarity": 0.9,
         }]
 
-    def generate(question, chunks, *, conversation_history):
-        captured["history"] = conversation_history
-        return source_text
-
     monkeypatch.setattr(questions, "search_chunks", search)
-    monkeypatch.setattr(questions, "generate_grounded_answer", generate)
+    monkeypatch.setattr(
+        questions,
+        "generate_agentic_answer",
+        lambda question, chunks, **kwargs: (
+            captured.update(history=kwargs["conversation_history"])
+            or {
+                "answer": source_text,
+                "answer_source": "documents",
+                "web_sources": [],
+                "web_search_performed": False,
+                "agent_latency_ms": 10.0,
+                "web_search_latency_ms": 0.0,
+            }
+        ),
+    )
     monkeypatch.setattr(
         questions,
         "save_chat_turn",
@@ -362,8 +462,22 @@ def test_prompt_injection_is_blocked():
     assert response.json()["detail"] == "Potential prompt injection detected."
 
 
-def test_normal_question_is_not_blocked():
+def test_normal_question_is_not_blocked(monkeypatch):
     """Verify that a normal question passes the prompt-injection guardrail."""
+    from app.api import questions
+
+    monkeypatch.setattr(
+        questions,
+        "generate_agentic_answer",
+        lambda *args, **kwargs: {
+            "answer": "I could not find enough information.",
+            "answer_source": "none",
+            "web_sources": [],
+            "web_search_performed": False,
+            "agent_latency_ms": 10.0,
+            "web_search_latency_ms": 0.0,
+        },
+    )
     response = client.post(
         "/api/questions/ask",
         json={"question": "What is machine learning?"}

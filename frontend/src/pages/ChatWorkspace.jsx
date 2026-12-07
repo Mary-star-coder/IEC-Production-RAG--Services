@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   FileText,
+  Globe2,
   LoaderCircle,
   LogOut,
   Menu,
@@ -228,11 +229,6 @@ export default function ChatWorkspace() {
       setError("Select at least one document to search.");
       return;
     }
-    if (!documents.length) {
-      setError("Upload a document before asking a question.");
-      return;
-    }
-
     setSending(true);
     setError("");
     setNotice("");
@@ -487,7 +483,7 @@ export default function ChatWorkspace() {
             <strong>{activeChat?.title || "Document assistant"}</strong>
             <span>
               {selectedCount === documents.length
-                ? "Searching your full library"
+                ? (documents.length ? "Searching your full library" : "Web search available when needed")
                 : `Searching ${selectedCount} selected document${selectedCount === 1 ? "" : "s"}`}
             </span>
           </div>
@@ -530,7 +526,9 @@ export default function ChatWorkspace() {
                 </button>
               </div>
               {!documents.length && (
-                <p className="rag-empty-hint">Add a document from the left panel to begin.</p>
+                <p className="rag-empty-hint">
+                  Ask a question and the agent will search the web when needed.
+                </p>
               )}
             </div>
           ) : (
@@ -546,7 +544,7 @@ export default function ChatWorkspace() {
                   {turn.pending ? (
                     <div className="rag-assistant-message rag-assistant-pending">
                       <span className="rag-assistant-mark"><Sparkles size={16} /></span>
-                      <span><LoaderCircle size={16} className="rag-spin" /> Searching your sources...</span>
+                      <span><LoaderCircle size={16} className="rag-spin" /> Checking documents and web as needed...</span>
                     </div>
                   ) : turn.error ? (
                     <div className="rag-assistant-message rag-turn-error">
@@ -560,10 +558,17 @@ export default function ChatWorkspace() {
                         <div className="rag-answer-text">
                           <ReactMarkdown>{turn.answer}</ReactMarkdown>
                         </div>
+                        <span className={`rag-answer-source rag-answer-source-${turn.answer_source || "documents"}`}>
+                          {turn.answer_source === "web"
+                            ? "Answered from web search"
+                            : turn.answer_source === "none"
+                              ? "No supporting source found"
+                              : "Answered from your documents"}
+                        </span>
                         {turn.citations?.length > 0 && (
                           <details className="rag-citations">
                             <summary>
-                              Sources used ({turn.citations.length})
+                              Document citations ({turn.citations.length})
                             </summary>
                             <div className="rag-citation-list">
                               {turn.citations.map((citation, citationIndex) => (
@@ -580,9 +585,37 @@ export default function ChatWorkspace() {
                             </div>
                           </details>
                         )}
+                        {turn.web_sources?.length > 0 && (
+                          <details className="rag-web-sources">
+                            <summary>
+                              Web sources ({turn.web_sources.length})
+                            </summary>
+                            <div className="rag-web-source-list">
+                              {turn.web_sources.map((source, sourceIndex) => (
+                                <article
+                                  className="rag-web-source"
+                                  key={`${source.url}-${sourceIndex}`}
+                                >
+                                  <Globe2 size={15} />
+                                  <div>
+                                    <a
+                                      href={source.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                    >
+                                      {source.title || source.url}
+                                    </a>
+                                    <p>{source.snippet}</p>
+                                    <small>{source.url}</small>
+                                  </div>
+                                </article>
+                              ))}
+                            </div>
+                          </details>
+                        )}
                         {turn.retrieved_chunks?.length > 0 && (
                           <details className="rag-evidence">
-                            <summary>Show retrieved passages</summary>
+                            <summary>Retrieved document passages</summary>
                             <div className="rag-evidence-list">
                               {turn.retrieved_chunks.map((chunk, chunkIndex) => (
                                 <blockquote key={`${chunk.metadata?.document_id}-${chunkIndex}`}>
@@ -596,7 +629,9 @@ export default function ChatWorkspace() {
                           </details>
                         )}
                         {turn.abstained && (
-                          <span className="rag-abstained">No supporting passage found in this search.</span>
+                          <span className="rag-abstained">
+                            No supporting information found in your documents or web search.
+                          </span>
                         )}
                       </div>
                     </div>
@@ -622,20 +657,19 @@ export default function ChatWorkspace() {
               placeholder={
                 documents.length
                   ? "Ask a question about your documents..."
-                  : "Upload a document to start asking questions..."
+                  : "Ask a question; the agent can search the web..."
               }
               rows={1}
               maxLength={1000}
               aria-label="Ask a question about your documents"
-              disabled={!documents.length || sending || loadingChat}
+              disabled={sending || loadingChat}
             />
             <button
               className="rag-send-button"
               type="submit"
               aria-label="Send question"
               disabled={
-                !documents.length
-                || selectedCount === 0
+                (documents.length > 0 && selectedCount === 0)
                 || question.trim().length < 3
                 || sending
                 || loadingChat

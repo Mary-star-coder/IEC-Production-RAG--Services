@@ -11,28 +11,32 @@ This project implements a code-based RAG pipeline for document question answerin
 
 Users can upload supported documents, process their content into overlapping chunks, generate embeddings, store them in Qdrant, and ask questions against the uploaded collection.
 
-The system uses similarity-based retrieval and abstains when retrieved evidence does not meet the configured relevance threshold.
+The system retrieves document evidence, then lets Gemini decide through tool
+calling whether the documents are sufficient or whether to use web search. It
+abstains when neither source supports an answer.
 
 ## Features
 
 - PDF, DOCX, PPTX, TXT, and Markdown document support
 - Document text extraction and chunking
-- Gemini embeddings (`gemini-embedding-001`) and grounded answer generation
+- Gemini embeddings (`gemini-embedding-001`) and agentic grounded answer generation
+- Gemini function calling chooses whether to query Tavily web search
+- Separate document citations and linked web sources; web pages are treated as untrusted data
 - Gemini Flash Lite fallback for retryable primary-model generation errors
 - Hosted Qdrant for production (embedded Qdrant for local development)
 - Supabase Auth, RLS-protected Postgres document metadata, and private Storage
 - Supabase-backed per-user chat history, follow-up context, and per-turn document source selection
 - Email-based Supabase password recovery
 - Duplicate detection across Supabase metadata and Qdrant vectors
-- Per-user, top-k answer caching in Supabase, cleared when a document is added or deleted
+- Per-user, top-k document-answer caching in Supabase; live web answers are not cached
 - Search scoped to selected documents
 - Semantic similarity retrieval
 - Source citations and retrieved chunk inspection
-- Similarity-based abstention
+- Similarity-filtered document context (not a web-search routing rule)
 - SHA-256 duplicate detection
 - Document listing and deletion
 - React frontend
-- 25-question golden evaluation dataset
+- 37-question golden evaluation dataset, including 12 agentic routing cases
 - Retrieval metric calculations
 - Chunking and similarity threshold experiments
 - Request ID and latency logging
@@ -69,6 +73,8 @@ flowchart LR
     API -->|Original files| STORE[(Private Supabase Storage)]
     API -->|Document/query vectors| EMBED[Gemini Embeddings default<br/>gemini-embedding-001<br/>3072 dimensions]
     API -->|Grounded answer generation| LLM[Gemini Flash default<br/>gemini-3.8-flash<br/>Fallback: gemini-3.5-flash-lite]
+    LLM -->|Function call only when documents are insufficient| WEB[Tavily web search]
+    WEB -->|Untrusted search results| LLM
     API -->|Upsert and cosine search| QDRANT[(Qdrant<br/>rag_documents_gemini_001<br/>3072-D cosine)]
     QDRANT --> API
     API -->|Answer, citations, retrieved chunks| UI
@@ -105,14 +111,17 @@ frontend can upload up to two selected files concurrently.
 3. On a cache miss, Gemini creates a `RETRIEVAL_QUERY` embedding. Qdrant search
    is filtered by user ID and, when supplied, selected document IDs. The
    default is five results; the API accepts up to ten.
-4. Results below the configured cosine-similarity threshold are excluded. If
-   no relevant chunk remains, the API abstains instead of generating an answer.
-5. Gemini Flash generates an answer using only the retrieved passages. For
-   retryable primary-model API failures, Gemini Flash Lite is attempted as a
-   fallback. Citations are built separately from retrieved chunk metadata.
-6. The answer, citations, retrieved chunks, and structural answer checks are
-   returned. When a chat is active, the turn is saved in Supabase; the response
-   is also cached.
+4. Results below the configured cosine-similarity threshold are excluded from
+   the model context. This filter does not decide whether web search runs.
+5. Gemini receives the question, available passages, and a `web_search` tool.
+   The model answers from sufficient passages without calling the tool; when
+   they are insufficient, its function call invokes Tavily. The model then
+   answers from returned web data or abstains if neither source supports an
+   answer. Retrieved documents and web pages are treated as untrusted data.
+6. Document citations are generated only from document metadata. Web results
+   are returned separately as URLs, never as document citations. The API also
+   returns the selected answer source, whether web search ran, and agent/search
+   latency. When a chat is active, those source details are saved in Supabase.
 
 ### Supabase responsibilities
 
@@ -185,13 +194,16 @@ The Vite dev server proxies `/api` and `/health` to FastAPI, so you do not need 
 
 Local development uses embedded Qdrant when `QDRANT_URL` is blank. To use
 hosted Qdrant locally, set `QDRANT_URL` and `QDRANT_API_KEY` in `.env`.
-Configure `GEMINI_API_KEY`, `SUPABASE_URL`, and
+Configure `GEMINI_API_KEY`, `TAVILY_API_KEY`, `SUPABASE_URL`, and
 `SUPABASE_PUBLISHABLE_KEY` as well. Run [`supabase/schema.sql`](supabase/schema.sql)
 in the Supabase SQL Editor to create the RLS-protected metadata and chat tables
 and private document bucket. For an existing project that already has the
 document schema, run
 [`supabase/chat_history_migration.sql`](supabase/chat_history_migration.sql)
-in the SQL Editor to add chat history without rerunning the full schema.
+in the SQL Editor to add chat history and web-source fields without rerunning
+the full schema. `TAVILY_API_KEY` is only required when Gemini chooses web
+search; if it is missing, that request returns a service error rather than
+guessing an answer.
 Supabase Auth email-confirmation settings determine whether new users receive
 an immediate session or must confirm their email first.
 If you change `SUPABASE_STORAGE_BUCKET`, update the matching bucket ID in that
@@ -217,6 +229,7 @@ This service is set up as a **single Docker web service**: FastAPI serves the AP
 | Variable | Required | Purpose |
 |---|---|---|
 | `GEMINI_API_KEY` | Yes | Gemini API authentication |
+| `TAVILY_API_KEY` | Yes for production | Tavily is called only when Gemini selects the `web_search` tool |
 | `QDRANT_URL` | Yes for hosted production Qdrant | Qdrant endpoint |
 | `QDRANT_API_KEY` | Yes for hosted production Qdrant | Qdrant authentication |
 | `SUPABASE_URL` | Yes | Supabase project endpoint |
@@ -311,12 +324,17 @@ The configured maximum upload size is 15 MB per file.
 
 ## Evaluation
 
-The evaluation dataset contains 25 questions:
+The golden dataset contains 37 questions: the original 25-question retrieval
+set and 12 additional agentic routing cases.
 
-- 20 answerable questions
-- 5 unanswerable questions
+The 12 new cases include five document-answerable questions that should not
+search, five questions requiring current web information, and two private
+facts neither source can answer.
 
-The project compares two chunking configurations and evaluates different similarity thresholds.
+The project compares two chunking configurations and historical similarity
+threshold experiments. The agentic evaluation separately measures web-search
+routing accuracy and the latency difference between web-routed and
+document-only questions.
 
 Retrieval metrics include:
 

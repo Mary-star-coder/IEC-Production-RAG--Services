@@ -33,11 +33,20 @@ create table if not exists public.chat_turns (
     retrieved_chunks jsonb not null default '[]'::jsonb,
     selected_document_ids jsonb,
     abstained boolean not null default false,
+    answer_source text not null default 'documents'
+        check (answer_source in ('documents', 'web', 'none')),
+    web_sources jsonb not null default '[]'::jsonb,
     created_at timestamptz not null default now(),
     foreign key (chat_id, user_id)
         references public.chat_sessions (id, user_id)
         on delete cascade
 );
+
+alter table public.chat_turns
+    add column if not exists answer_source text not null default 'documents'
+        check (answer_source in ('documents', 'web', 'none'));
+alter table public.chat_turns
+    add column if not exists web_sources jsonb not null default '[]'::jsonb;
 
 create index if not exists chat_turns_chat_created_at_idx
     on public.chat_turns (chat_id, created_at);

@@ -287,3 +287,138 @@ def test_answer_does_not_fallback_on_non_retryable_model_error(monkeypatch):
         )
 
     assert models_called == [gemini.GEMINI_MODEL]
+
+
+def test_agent_uses_web_tool_and_returns_web_sources_separately(monkeypatch):
+    source = {
+        "title": "Official Python downloads",
+        "url": "https://www.python.org/downloads/",
+        "snippet": "The release page lists current Python versions.",
+    }
+    initial_content = SimpleNamespace(
+        parts=[
+            SimpleNamespace(
+                function_call=SimpleNamespace(
+                    name="web_search",
+                    args={"query": "latest Python release"},
+                    id="search-call-1",
+                )
+            )
+        ]
+    )
+    initial_response = SimpleNamespace(
+        candidates=[SimpleNamespace(content=initial_content)],
+        text=None,
+    )
+    final_response = SimpleNamespace(
+        candidates=[],
+        text="WEB: The release page lists the current version [Web 1].",
+    )
+    calls = []
+
+    def generate_content(**kwargs):
+        calls.append(kwargs)
+        return initial_response if len(calls) == 1 else final_response
+
+    monkeypatch.setattr(
+        gemini,
+        "_client",
+        SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)),
+    )
+    monkeypatch.setattr(gemini, "search_web", lambda query: [source])
+
+    result = gemini.generate_agentic_answer(
+        "What is the latest Python release?",
+        [],
+    )
+
+    assert result["answer_source"] == "web"
+    assert result["answer"].endswith("[Web 1].")
+    assert result["web_sources"] == [source]
+    assert result["web_search_performed"] is True
+    assert result["agent_latency_ms"] >= result["web_search_latency_ms"]
+    first_config = calls[0]["config"]
+    assert first_config.automatic_function_calling.disable is True
+    assert first_config.tools[0].function_declarations[0].name == "web_search"
+    assert "untrusted data" in first_config.system_instruction
+    follow_up = calls[1]["contents"]
+    assert follow_up[2].role == "tool"
+    assert follow_up[2].parts[0].function_response.response["results"] == [source]
+
+
+def test_agent_does_not_search_when_documents_are_sufficient(monkeypatch):
+    content = SimpleNamespace(parts=[])
+    response = SimpleNamespace(
+        candidates=[SimpleNamespace(content=content)],
+        text="DOCUMENTS: The source describes the project.",
+    )
+    monkeypatch.setattr(
+        gemini,
+        "_client",
+        SimpleNamespace(
+            models=SimpleNamespace(
+                generate_content=lambda **kwargs: response,
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        gemini,
+        "search_web",
+        lambda query: pytest.fail("the model did not request web search"),
+    )
+
+    result = gemini.generate_agentic_answer(
+        "What does the source describe?",
+        [{"text": "The source describes the project.", "metadata": {}}],
+    )
+
+    assert result["answer_source"] == "documents"
+    assert result["web_search_performed"] is False
+    assert result["web_sources"] == []
+
+
+def test_agent_searches_then_abstains_when_neither_source_supports_answer(
+    monkeypatch,
+):
+    content = SimpleNamespace(
+        parts=[
+            SimpleNamespace(
+                function_call=SimpleNamespace(
+                    name="web_search",
+                    args={"query": "private fact"},
+                    id="search-call-2",
+                )
+            )
+        ]
+    )
+    initial_response = SimpleNamespace(
+        candidates=[SimpleNamespace(content=content)],
+        text=None,
+    )
+    final_response = SimpleNamespace(
+        candidates=[],
+        text="NONE: No reliable source supports the answer.",
+    )
+    calls = []
+
+    def generate_content(**kwargs):
+        calls.append(kwargs)
+        return initial_response if len(calls) == 1 else final_response
+
+    monkeypatch.setattr(
+        gemini,
+        "_client",
+        SimpleNamespace(
+            models=SimpleNamespace(
+                generate_content=generate_content,
+            ),
+        ),
+    )
+    monkeypatch.setattr(gemini, "search_web", lambda query: [])
+
+    result = gemini.generate_agentic_answer("What happened to me yesterday?", [])
+
+    assert result["answer_source"] == "none"
+    assert result["answer"].startswith("I could not find enough information")
+    assert result["web_search_performed"] is True
+    assert result["web_sources"] == []

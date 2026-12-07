@@ -453,7 +453,8 @@ def list_chat_turns(
         params={
             "select": (
                 "id,chat_id,question,answer,citations,retrieved_chunks,"
-                "selected_document_ids,abstained,created_at"
+                "selected_document_ids,abstained,answer_source,web_sources,"
+                "created_at"
             ),
             "chat_id": f"eq.{chat_id}",
             "user_id": f"eq.{user_id}",
@@ -479,6 +480,8 @@ def save_chat_turn(
     retrieved_chunks: list[dict[str, Any]],
     selected_document_ids: list[str] | None,
     abstained: bool,
+    answer_source: str,
+    web_sources: list[dict[str, Any]],
     access_token: str,
 ) -> None:
     _request(
@@ -494,6 +497,8 @@ def save_chat_turn(
             "retrieved_chunks": retrieved_chunks,
             "selected_document_ids": selected_document_ids,
             "abstained": abstained,
+            "answer_source": answer_source,
+            "web_sources": web_sources,
         },
         extra_headers={"Prefer": "return=minimal"},
     )

@@ -514,6 +514,9 @@ def evaluate() -> dict:
         dataset = json.load(file)
 
     validate_dataset(dataset)
+    dataset = [
+        item for item in dataset if "expected_web_search" not in item
+    ]
 
     print("Loading source document...")
     pages = load_document(str(SOURCE_FILE))

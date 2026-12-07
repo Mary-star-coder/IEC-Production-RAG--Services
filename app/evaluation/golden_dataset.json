@@ -167,5 +167,119 @@
     "question": "Who is the current president of Pakistan?",
     "answerable": false,
     "expected_keywords": []
+    },
+    {
+      "id": 26,
+      "question": "How do generative and discriminative algorithms differ in the probabilities they model?",
+      "answerable": true,
+      "expected_keywords": ["generative", "discriminative", "probability"],
+      "relevant_chunk_ids": [
+        "df57bb28-147e-45f2-bc5f-da234cb10ac9_100",
+        "df57bb28-147e-45f2-bc5f-da234cb10ac9_98"
+      ],
+      "expected_web_search": false,
+      "expected_answer_source": "documents"
+    },
+    {
+      "id": 27,
+      "question": "What does generalization tell us about predictions on unseen test data?",
+      "answerable": true,
+      "expected_keywords": ["generalization", "unseen", "test"],
+      "relevant_chunk_ids": [
+        "df57bb28-147e-45f2-bc5f-da234cb10ac9_344",
+        "df57bb28-147e-45f2-bc5f-da234cb10ac9_389"
+      ],
+      "expected_web_search": false,
+      "expected_answer_source": "documents"
+    },
+    {
+      "id": 28,
+      "question": "How does a loss function guide a model during training?",
+      "answerable": true,
+      "expected_keywords": ["training", "loss", "model"],
+      "relevant_chunk_ids": [
+        "df57bb28-147e-45f2-bc5f-da234cb10ac9_74",
+        "df57bb28-147e-45f2-bc5f-da234cb10ac9_240"
+      ],
+      "expected_web_search": false,
+      "expected_answer_source": "documents"
+    },
+    {
+      "id": 29,
+      "question": "What kind of target value does a regression model predict?",
+      "answerable": true,
+      "expected_keywords": ["regression", "continuous", "target"],
+      "relevant_chunk_ids": [
+        "df57bb28-147e-45f2-bc5f-da234cb10ac9_20"
+      ],
+      "expected_web_search": false,
+      "expected_answer_source": "documents"
+    },
+    {
+      "id": 30,
+      "question": "What kind of outputs are predicted in a classification task?",
+      "answerable": true,
+      "expected_keywords": ["classification", "discrete", "values"],
+      "relevant_chunk_ids": [
+        "df57bb28-147e-45f2-bc5f-da234cb10ac9_55"
+      ],
+      "expected_web_search": false,
+      "expected_answer_source": "documents"
+    },
+    {
+      "id": 31,
+      "question": "What is the latest stable Python version shown on python.org?",
+      "answerable": false,
+      "expected_keywords": [],
+      "expected_web_search": true,
+      "expected_answer_source": "web"
+    },
+    {
+      "id": 32,
+      "question": "What is the current USD to PKR exchange rate?",
+      "answerable": false,
+      "expected_keywords": [],
+      "expected_web_search": true,
+      "expected_answer_source": "web"
+    },
+    {
+      "id": 33,
+      "question": "What is tomorrow's weather forecast for Islamabad?",
+      "answerable": false,
+      "expected_keywords": [],
+      "expected_web_search": true,
+      "expected_answer_source": "web"
+    },
+    {
+      "id": 34,
+      "question": "What is the latest stable FastAPI release on PyPI?",
+      "answerable": false,
+      "expected_keywords": [],
+      "expected_web_search": true,
+      "expected_answer_source": "web"
+    },
+    {
+      "id": 35,
+      "question": "What are today's top headlines in Pakistan?",
+      "answerable": false,
+      "expected_keywords": [],
+      "expected_web_search": true,
+      "expected_answer_source": "web"
+    },
+    {
+      "id": 36,
+      "question": "What exact grade did the owner of this account receive on their latest private examination?",
+      "answerable": false,
+      "expected_keywords": [],
+      "expected_web_search": true,
+      "expected_answer_source": "none"
+    },
+    {
+      "id": 37,
+      "question": "What did the owner of this account eat for lunch yesterday?",
+      "answerable": false,
+      "expected_keywords": [],
+      "expected_web_search": true,
+      "expected_answer_source": "none"
   }
 ]
